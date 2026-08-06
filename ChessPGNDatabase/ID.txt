@@ -1,0 +1,4 @@
+Name: Aris Brunovskis
+Student ID: YOUR_STUDENT_ID
+Project: Project 1 Phase 1
+Database: Chess PGN Database
