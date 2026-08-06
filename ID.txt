@@ -1,0 +1,3 @@
+Name: Aris Brunovskis
+Project: Project 1 Phase 2
+Database: Chess PGN Database
