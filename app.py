@@ -1,6 +1,7 @@
 import pandas as pd
 import streamlit as st
 import bcrypt
+from datetime import date
 
 from database import connect_db
 
@@ -134,6 +135,63 @@ def get_games():
 
     return games
 
+
+
+def get_lookup_table(table_name, id_column, label_column):
+    allowed = {
+        ("Openings", "OpeningID", "OpeningName"),
+        ("TimeControls", "TimeControlID", "TimeControlType"),
+        ("Events", "EventID", "EventName"),
+    }
+
+    if (table_name, id_column, label_column) not in allowed:
+        raise ValueError("Unsupported lookup table")
+
+    connection = connect_db()
+    query = f"SELECT {id_column}, {label_column} FROM {table_name} ORDER BY {id_column};"
+    data = pd.read_sql(query, connection)
+    connection.close()
+    return data
+
+
+def insert_game(
+    user_id, opponent_id, opening_id, time_control_id, event_id,
+    game_date, player_color, outcome, user_rating, opponent_rating,
+    number_of_moves, termination
+):
+    if outcome == "Win":
+        result = "1-0" if player_color == "White" else "0-1"
+    elif outcome == "Loss":
+        result = "0-1" if player_color == "White" else "1-0"
+    else:
+        result = "1/2-1/2"
+
+    connection = connect_db()
+    cursor = connection.cursor()
+
+    try:
+        cursor.execute(
+            """
+            INSERT INTO Games (
+                UserID, OpponentID, OpeningID, TimeControlID, EventID,
+                GameDate, PlayerColor, Result, UserRating, OpponentRating,
+                NumberOfMoves, Termination, PGNText, DateImported
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())
+            """,
+            (
+                user_id, opponent_id, opening_id, time_control_id, event_id,
+                game_date, player_color, result, user_rating, opponent_rating,
+                number_of_moves, termination, "Manual entry"
+            )
+        )
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        cursor.close()
+        connection.close()
 
 def get_opponents():
     connection = connect_db()
@@ -309,6 +367,127 @@ try:
 
 except Exception as error:
     st.error(f"Could not load games: {error}")
+
+
+# Insert game
+st.divider()
+st.header("Add New Game")
+st.caption(
+    "Add a game here to demonstrate live changes to COUNT, AVG, and MAX statistics."
+)
+
+try:
+    opponents_for_game = get_opponents()
+    openings = get_lookup_table("Openings", "OpeningID", "OpeningName")
+    time_controls = get_lookup_table("TimeControls", "TimeControlID", "TimeControlType")
+    events = get_lookup_table("Events", "EventID", "EventName")
+
+    if (
+        opponents_for_game.empty
+        or openings.empty
+        or time_controls.empty
+        or events.empty
+    ):
+        st.warning(
+            "Add at least one opponent, opening, time control, and event before adding a game."
+        )
+    else:
+        opponent_options = {
+            f"{int(row['OpponentID'])} - {row['OpponentName']}": int(row["OpponentID"])
+            for _, row in opponents_for_game.iterrows()
+        }
+        opening_options = {
+            f"{int(row['OpeningID'])} - {row['OpeningName']}": int(row["OpeningID"])
+            for _, row in openings.iterrows()
+        }
+        time_control_options = {
+            f"{int(row['TimeControlID'])} - {row['TimeControlType']}": int(row["TimeControlID"])
+            for _, row in time_controls.iterrows()
+        }
+        event_options = {
+            f"{int(row['EventID'])} - {row['EventName']}": int(row["EventID"])
+            for _, row in events.iterrows()
+        }
+
+        with st.form("add_game_form"):
+            selected_opponent = st.selectbox(
+                "Opponent",
+                list(opponent_options.keys())
+            )
+            selected_opening = st.selectbox(
+                "Opening",
+                list(opening_options.keys())
+            )
+            selected_time_control = st.selectbox(
+                "Time Control",
+                list(time_control_options.keys())
+            )
+            selected_event = st.selectbox(
+                "Event",
+                list(event_options.keys())
+            )
+
+            game_date = st.date_input("Game Date", value=date.today())
+            player_color = st.selectbox("Your Color", ["White", "Black"])
+            outcome = st.selectbox("Result", ["Win", "Loss", "Draw"])
+
+            rating_col1, rating_col2 = st.columns(2)
+            with rating_col1:
+                user_rating = st.number_input(
+                    "Your Rating",
+                    min_value=0,
+                    max_value=4000,
+                    value=2200,
+                    step=1
+                )
+            with rating_col2:
+                opponent_rating = st.number_input(
+                    "Opponent Rating",
+                    min_value=0,
+                    max_value=4000,
+                    value=2200,
+                    step=1
+                )
+
+            number_of_moves = st.number_input(
+                "Number of Moves",
+                min_value=1,
+                max_value=500,
+                value=40,
+                step=1
+            )
+            termination = st.selectbox(
+                "Termination",
+                ["Normal", "Checkmate", "Resignation", "Time", "Draw"]
+            )
+
+            add_game_button = st.form_submit_button("Add Game")
+
+            if add_game_button:
+                try:
+                    insert_game(
+                        st.session_state["user_id"],
+                        opponent_options[selected_opponent],
+                        opening_options[selected_opening],
+                        time_control_options[selected_time_control],
+                        event_options[selected_event],
+                        game_date,
+                        player_color,
+                        outcome,
+                        int(user_rating),
+                        int(opponent_rating),
+                        int(number_of_moves),
+                        termination
+                    )
+                    st.success(
+                        f"Game added successfully: {outcome}, rating {int(user_rating)}."
+                    )
+                    st.rerun()
+                except Exception as error:
+                    st.error(f"Game insert failed: {error}")
+
+except Exception as error:
+    st.error(f"Could not load Add Game form: {error}")
 
 
 # Insert opponent
